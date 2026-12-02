@@ -12,6 +12,17 @@ interface Spark {
   size: number;
   color: number;
   gravity: number;
+  /** Drawn as a short streak along velocity instead of a dot. */
+  streak?: boolean;
+}
+
+interface Shield {
+  x: number;
+  y: number;
+  life: number;
+  maxLife: number;
+  color: number;
+  radius: number;
 }
 
 interface Ring {
@@ -31,7 +42,9 @@ export class VFXRenderer {
 
   private sparks: Spark[] = [];
   private rings: Ring[] = [];
+  private shields: Shield[] = [];
   private tick = 0;
+  private readonly maxSparks = 96;
 
   constructor() {
     this.container.addChild(this.projGfx);
@@ -42,6 +55,7 @@ export class VFXRenderer {
   public clear(): void {
     this.sparks.length = 0;
     this.rings.length = 0;
+    this.shields.length = 0;
     this.projGfx.clear();
     this.sparkGfx.clear();
     this.cinematicGfx.clear();
@@ -53,19 +67,25 @@ export class VFXRenderer {
       const y = ev.y ?? 480;
       if (ev.type === 'hit') {
         const col = ev.fighterId === 'bob' ? 0x00ff7f : ev.fighterId === 'cory' ? 0xff2ec4 : 0xffd700;
-        this.spawnBurst(x, y, ev.heavy ? 24 : 12, col, ev.heavy ? 11 : 7);
-        this.spawnBurst(x, y, ev.heavy ? 12 : 6, 0xffffff, 8);
-        this.rings.push({ x, y, r: 12, maxR: ev.heavy ? 125 : 70, color: col, alpha: 0.95 });
+        this.spawnBurst(x, y, ev.heavy ? 18 : 10, col, ev.heavy ? 12 : 8, true);
+        this.spawnBurst(x, y, ev.heavy ? 8 : 4, 0xffffff, 9, true);
+        this.rings.push({ x, y, r: 12, maxR: ev.heavy ? 140 : 78, color: col, alpha: 0.95 });
       } else if (ev.type === 'block') {
-        this.spawnBurst(x, y, 8, 0x94a3b8, 5);
-        this.rings.push({ x, y, r: 14, maxR: 58, color: 0xe2e8f0, alpha: 0.75 });
+        this.spawnBurst(x, y, 8, 0xe2e8f0, 6, true);
+        this.shields.push({ x, y, life: 10, maxLife: 10, color: 0xe2e8f0, radius: 54 });
+        this.rings.push({ x, y, r: 16, maxR: 64, color: 0xe2e8f0, alpha: 0.85 });
       } else if (ev.type === 'flawless_block' || ev.type === 'up_block') {
         const col = ev.type === 'flawless_block' ? 0x38bdf8 : 0xc084fc;
-        this.spawnBurst(x, y, 18, col, 9);
-        this.rings.push({ x, y, r: 18, maxR: 110, color: col, alpha: 0.95 });
+        this.spawnBurst(x, y, 16, col, 10, true);
+        this.shields.push({ x, y, life: 14, maxLife: 14, color: col, radius: 72 });
+        this.rings.push({ x, y, r: 18, maxR: 120, color: col, alpha: 0.95 });
       } else if (ev.type === 'parry' || ev.type === 'combo_breaker') {
-        this.spawnBurst(x, y, 28, 0xffd700, 12);
-        this.rings.push({ x, y, r: 20, maxR: 160, color: 0xffd700, alpha: 1 });
+        this.spawnBurst(x, y, 22, 0xffd700, 13, true);
+        this.shields.push({ x, y, life: 16, maxLife: 16, color: 0xffd700, radius: 88 });
+        this.rings.push({ x, y, r: 20, maxR: 170, color: 0xffd700, alpha: 1 });
+      } else if (ev.type === 'throw') {
+        this.spawnBurst(x, y, 16, 0xffd700, 10, true);
+        this.rings.push({ x, y, r: 18, maxR: 150, color: 0xffd700, alpha: 1 });
       } else if (ev.type === 'teleport') {
         this.spawnBurst(x, y, 22, 0x00ff7f, 8);
         this.rings.push({ x, y, r: 10, maxR: 95, color: 0x00ff7f, alpha: 0.9 });
@@ -81,20 +101,23 @@ export class VFXRenderer {
     }
   }
 
-  private spawnBurst(x: number, y: number, count: number, color: number, speed: number): void {
+  private spawnBurst(x: number, y: number, count: number, color: number, speed: number, streak = false): void {
     for (let i = 0; i < count; i++) {
+      if (this.sparks.length >= this.maxSparks) this.sparks.shift();
       const ang = Math.random() * Math.PI * 2;
-      const spd = (0.35 + Math.random() * 0.85) * speed;
+      const spd = (0.4 + Math.random() * 0.85) * speed;
+      const life = 14 + Math.floor(Math.random() * 12);
       this.sparks.push({
         x,
         y,
         vx: Math.cos(ang) * spd,
-        vy: Math.sin(ang) * spd - 1.5,
-        life: 16 + Math.floor(Math.random() * 16),
-        maxLife: 32,
-        size: 3 + Math.random() * 4.5,
+        vy: Math.sin(ang) * spd - 2,
+        life,
+        maxLife: life,
+        size: streak ? 2.2 + Math.random() * 2 : 3 + Math.random() * 3.5,
         color,
-        gravity: 0.28,
+        gravity: 0.32,
+        streak,
       });
     }
   }
@@ -157,6 +180,20 @@ export class VFXRenderer {
 
     // 1. Ambient Cory glitter trail when moving/attacking
     for (const f of engine.fighters) {
+      if (f.state === 'thrown' && this.tick % 2 === 0 && this.sparks.length < this.maxSparks) {
+        this.sparks.push({
+          x: f.x,
+          y: f.y - 110,
+          vx: -f.vx * 0.15,
+          vy: 0.4,
+          life: 12,
+          maxLife: 12,
+          size: 5,
+          color: 0xffd700,
+          gravity: 0.05,
+          streak: true,
+        });
+      }
       if (f.id === 'cory' && (f.state === 'attack' || f.state === 'dash_fwd' || f.state === 'dash_back') && this.tick % 2 === 0) {
         this.sparks.push({
           x: f.x + (Math.random() - 0.5) * 40,
@@ -234,8 +271,29 @@ export class VFXRenderer {
         continue;
       }
       const a = s.life / s.maxLife;
-      this.sparkGfx.circle(s.x, s.y, s.size * a);
-      this.sparkGfx.fill({ color: s.color, alpha: a });
+      if (s.streak) {
+        this.sparkGfx.moveTo(s.x, s.y);
+        this.sparkGfx.lineTo(s.x - s.vx * 1.6, s.y - s.vy * 1.6);
+        this.sparkGfx.stroke({ width: Math.max(1.5, s.size), color: s.color, alpha: a });
+      } else {
+        this.sparkGfx.circle(s.x, s.y, s.size * a);
+        this.sparkGfx.fill({ color: s.color, alpha: a });
+      }
+    }
+
+    for (let i = this.shields.length - 1; i >= 0; i--) {
+      const sh = this.shields[i];
+      sh.life--;
+      if (sh.life <= 0) {
+        this.shields.splice(i, 1);
+        continue;
+      }
+      const t = sh.life / sh.maxLife;
+      const r = sh.radius * (1.05 - t * 0.25);
+      this.sparkGfx.arc(sh.x, sh.y, r, -1.15, 1.15);
+      this.sparkGfx.stroke({ width: 7 * t + 2, color: sh.color, alpha: 0.9 * t });
+      this.sparkGfx.arc(sh.x, sh.y, r * 0.72, -0.9, 0.9);
+      this.sparkGfx.stroke({ width: 3, color: 0xffffff, alpha: 0.75 * t });
     }
 
     for (let i = this.rings.length - 1; i >= 0; i--) {

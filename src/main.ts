@@ -50,13 +50,17 @@ class BobVsCoryApp {
     const uiRoot = document.getElementById('ui-root')!;
 
     this.pixi = new Application();
+    const phone = window.innerWidth < 900 || window.matchMedia('(pointer: coarse)').matches;
+    // iPhone Safari at devicePixelRatio 3 plus MSAA blows the frame budget.
+    // The logical 1280x720 view is still crisp on a 390px-wide screen at 1x.
     await this.pixi.init({
       width: VIEW_WIDTH,
       height: VIEW_HEIGHT,
       backgroundColor: 0x07060d,
-      antialias: true,
-      resolution: Math.min(window.devicePixelRatio || 1, 2),
+      antialias: !phone,
+      resolution: phone ? 1 : Math.min(window.devicePixelRatio || 1, 2),
       autoDensity: true,
+      powerPreference: 'high-performance',
     });
     canvasHost.appendChild(this.pixi.canvas);
 
@@ -64,12 +68,6 @@ class BobVsCoryApp {
     this.world.addChild(this.fighterRenderer.container);
     this.world.addChild(this.vfxRenderer.container);
     this.pixi.stage.addChild(this.world);
-
-    // Preload all fighter sprites & default stage backdrop behind title screen
-    await Promise.all([
-      this.fighterRenderer.preloadAll(),
-      this.stageRenderer.loadStage(STAGES[0]),
-    ]);
 
     this.ui = new UIManager(
       uiRoot,
@@ -100,6 +98,11 @@ class BobVsCoryApp {
     );
 
     this.ui.showTitle();
+
+    // Title paints immediately. Sprites and the backdrop stream in behind it.
+    // startMatch awaits the same promises, so a fight never begins half-loaded.
+    void this.stageRenderer.loadStage(STAGES[0]);
+    void this.fighterRenderer.preloadAll();
 
     // ?debug exposes the app for headless playtests (tools drive Finish Him / Fatality).
     if (new URLSearchParams(window.location.search).has('debug')) {
@@ -155,6 +158,7 @@ class BobVsCoryApp {
     this.audio.stopMatchAudio();
     await Promise.all([
       this.stageRenderer.loadStage(stageDef),
+      this.fighterRenderer.preloadAll(),
       this.audio.preloadMatchAudio(config.stage, [config.p1Fighter, config.p2Fighter]),
     ]);
 

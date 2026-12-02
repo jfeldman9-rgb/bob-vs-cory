@@ -20,6 +20,21 @@ describe('InputBuffer & Motion Parser', () => {
     expect(buf.hasMotion('qcf')).toBe(true);
     expect(buf.wasPressed('p2')).toBe(true);
 
+    // Touch quarter-circles often release on down-forward and never reach pure forward.
+    buf.reset();
+    buf.push(1, { ...emptyInput(), down: true }, 1);
+    buf.push(2, { ...emptyInput(), down: true, right: true }, 1);
+    expect(buf.hasMotion('qcf')).toBe(true);
+
+    buf.reset();
+    buf.push(1, { ...emptyInput(), down: true }, 1);
+    buf.push(2, { ...emptyInput(), down: true, left: true }, 1);
+    expect(buf.hasMotion('qcb')).toBe(true);
+
+    buf.reset();
+    buf.push(1, { ...emptyInput(), down: true, right: true }, 1);
+    expect(buf.hasMotion('qcf')).toBe(false);
+
     buf.reset();
     buf.push(1, { ...emptyInput(), left: true }, 1);
     buf.push(2, { ...emptyInput(), right: true, p1: true }, 1);

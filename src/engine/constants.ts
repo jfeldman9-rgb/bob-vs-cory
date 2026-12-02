@@ -22,7 +22,7 @@ export const FIGHTER_HURT_CROUCH_W = 112;
 export const FIGHTER_HURT_CROUCH_H = 148;
 
 // Combat mechanics
-export const INPUT_BUFFER_FRAMES = 8;
+export const INPUT_BUFFER_FRAMES = 10;
 export const FLAWLESS_BLOCK_WINDOW = 3;
 export const UP_BLOCK_WINDOW = 10;
 export const THROW_TECH_WINDOW = 10;

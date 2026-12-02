@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { emptyInput } from '../src/engine/InputBuffer';
 import {
   STICK_DEADZONE,
+  STICK_JUMP_THRESHOLD,
   STICK_KNOB_TRAVEL,
   applyDirectionsToInput,
   axisFromPointer,
@@ -13,6 +14,7 @@ describe('TouchStick (Riley Wheel Brawl circle joystick)', () => {
   it('keeps the RWB dead zone and knob travel constants', () => {
     expect(STICK_DEADZONE).toBe(0.23);
     expect(STICK_KNOB_TRAVEL).toBe(0.55);
+    expect(STICK_JUMP_THRESHOLD).toBeGreaterThan(STICK_DEADZONE);
   });
 
   it('clamps deflections to the unit circle but leaves inner positions alone', () => {
@@ -37,6 +39,9 @@ describe('TouchStick (Riley Wheel Brawl circle joystick)', () => {
     expect(axisToDirections({ x: 0.6, y: 0.6 })).toEqual({ left: false, right: true, up: false, down: true });
     expect(axisToDirections({ x: -0.6, y: 0.6 })).toEqual({ left: true, right: false, up: false, down: true });
     expect(axisToDirections({ x: 0.6, y: -0.6 })).toEqual({ left: false, right: true, up: true, down: false });
+    // A loose upward flick while walking must not jump.
+    expect(axisToDirections({ x: 0.7, y: -0.32 })).toEqual({ left: false, right: true, up: false, down: false });
+    expect(axisToDirections({ x: 0, y: -0.3 })).toEqual({ left: false, right: false, up: false, down: false });
     expect(axisToDirections({ x: -0.6, y: -0.6 })).toEqual({ left: true, right: false, up: true, down: false });
   });
 

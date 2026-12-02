@@ -25,6 +25,14 @@ import {
   getComboScaling,
 } from './constants';
 import { Fighter } from './Fighter';
+import {
+  KNOCKBACK_POP,
+  decayShake,
+  hitstopForBlock,
+  hitstopFramesFor,
+  shakeForBlock,
+  shakeForHit,
+} from './feel';
 import { boxesOverlap, evaluateDefense } from './HitboxSystem';
 
 export interface SimEvent {
@@ -199,9 +207,7 @@ export class CombatEngine {
     this.frame++;
 
     // Decay screen shake & chromatic aberration
-    if (this.shakeIntensity > 0) {
-      this.shakeIntensity = Math.max(0, this.shakeIntensity * 0.84 - 0.25);
-    }
+    this.shakeIntensity = decayShake(this.shakeIntensity);
     if (this.chromaticFrames > 0) this.chromaticFrames--;
 
     // Expire old callouts
@@ -708,15 +714,17 @@ export class CombatEngine {
         def.state = 'idle';
         def.currentMove = null;
         def.addMeter(pm.meterGainHit ?? 35);
-        this.slowMoFrames = 26;
-        this.hitstopFrames = 10;
-        this.shakeIntensity = 12;
-        this.chromaticFrames = 16;
+        def.hitFlashFrames = 10;
         const label = def.id === 'bob' ? 'BULLET-TIME COUNTER!' : 'VOGUE PARRY!';
         this.pushCallout(defIdx, label, def.def.accentColor);
         this.emit({ type: 'parry', x: def.x, y: def.y - 135, playerIndex: defIdx, fighterId: def.id });
-        // Counter-launch attacker!
+        // Counter-launch attacker, then hold a longer freeze than the hit itself.
         this.applyHit(defIdx, atkIdx, pm, atk.x, atk.y - 130, false);
+        this.slowMoFrames = 26;
+        this.hitstopFrames = 12;
+        this.shakeIntensity = 13;
+        this.chromaticFrames = 16;
+        def.hitFlashFrames = 10;
         return;
       }
     }
@@ -835,8 +843,8 @@ export class CombatEngine {
     }
 
     const heavy = move.damage >= 70 || Boolean(move.launch) || Boolean(move.hardKnockdown);
-    this.hitstopFrames = heavy ? 7 : 4;
-    this.shakeIntensity = heavy ? 10 : 4.5;
+    this.hitstopFrames = hitstopFramesFor(move);
+    this.shakeIntensity = Math.max(this.shakeIntensity, shakeForHit(move));
     if (heavy) this.chromaticFrames = 7;
 
     this.emit({
@@ -862,7 +870,7 @@ export class CombatEngine {
 
     // Apply knockback & state
     const kbDir = atk.x <= def.x ? 1 : -1;
-    def.vx = kbDir * move.knockbackX;
+    def.vx = kbDir * move.knockbackX * KNOCKBACK_POP;
 
     if (move.specialEffect === 'clone_grapple') {
       def.state = 'hitstun';
@@ -870,6 +878,13 @@ export class CombatEngine {
       def.restrainedFrames = 42;
       def.vx = 0;
       this.pushCallout(atkIdx, 'CLONE RESTRAIN!', '#00ff7f');
+    } else if (move.category === 'throw' || move.specialEffect === 'throw') {
+      // Pop them up and across so the toss reads, instead of a short shove.
+      def.state = 'thrown';
+      def.vy = Math.min(-12, (move.knockbackY || -8) - 5);
+      def.vx = kbDir * Math.max(11, move.knockbackX) * 1.45;
+      def.hitFlashFrames = 8;
+      this.pushCallout(atkIdx, 'TOSSED!', '#ffd700');
     } else if (move.hardKnockdown) {
       def.state = 'launch';
       def.vy = move.knockbackY || -9;
@@ -924,6 +939,7 @@ export class CombatEngine {
 
     def.stunFrames = blockstun;
     def.vx = (atk.x <= def.x ? 1 : -1) * (move.knockbackX * 0.55);
+    def.hitFlashFrames = isFlawless ? 8 : isUpBlock ? 7 : 4;
 
     if (isFlawless) {
       def.state = 'flawless_block';
@@ -953,8 +969,8 @@ export class CombatEngine {
       atk.lastFrameAdvantage = blockstun - remAtk;
     }
 
-    this.hitstopFrames = isFlawless || isUpBlock ? 6 : 3;
-    this.shakeIntensity = 2.5;
+    this.hitstopFrames = hitstopForBlock(outcome);
+    this.shakeIntensity = Math.max(this.shakeIntensity, shakeForBlock(outcome));
   }
 
   private updateProjectiles(): void {

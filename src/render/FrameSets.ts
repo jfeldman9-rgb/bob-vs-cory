@@ -89,6 +89,7 @@ export function pickFrame(
       if (f.lastHitHeight === 'high' || f.lastHitHeight === 'overhead') return has('hit_high') ?? has('hit_body');
       return has('hit_body') ?? has('hit_high');
     case 'launch':
+    case 'thrown':
       return has('launch');
     case 'block_stand':
     case 'up_block':

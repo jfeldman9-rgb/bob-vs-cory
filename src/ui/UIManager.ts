@@ -84,6 +84,10 @@ export class UIManager {
   private touchCleanup: (() => void) | null = null;
   private lastAnnouncerId = -1;
   private victoryShown = false;
+  private badgeSig: [string, string] = ['', ''];
+  private comboSig: [string, string] = ['', ''];
+  private banterKey = '';
+  private fatGuideKey = '';
 
   constructor(
     root: HTMLElement,
@@ -140,6 +144,14 @@ export class UIManager {
       'open-moves': () => this.showMovesScreen(),
       'open-settings': () => this.showSettingsScreen(),
     });
+    this.playScreenTransition();
+  }
+
+  private playScreenTransition(): void {
+    this.root.classList.remove('screen-enter');
+    // Restart the fade even when the class was already applied.
+    void this.root.offsetWidth;
+    this.root.classList.add('screen-enter');
   }
 
   private voice(clipId: string, delayMs?: number): void {
@@ -164,6 +176,7 @@ export class UIManager {
     }
     this.screen = 'select';
     this.renderSelectScreen();
+    this.playScreenTransition();
   }
 
   private renderSelectScreen(): void {
@@ -384,6 +397,7 @@ export class UIManager {
     } else {
       this.screen = 'moves';
       this.root.innerHTML = html;
+      this.playScreenTransition();
     }
 
     this.bindButtons({
@@ -456,6 +470,7 @@ export class UIManager {
     this.bindButtons({
       'close-settings': () => this.showTitle(),
     });
+    this.playScreenTransition();
   }
 
   public mountMatchHUD(engine: CombatEngine): void {
@@ -572,6 +587,11 @@ export class UIManager {
     if (this.showTouchControls) {
       this.mountTouchControls();
     }
+    this.badgeSig = ['', ''];
+    this.comboSig = ['', ''];
+    this.banterKey = '';
+    this.fatGuideKey = '';
+    this.playScreenTransition();
   }
 
   private mountTouchControls(): void {
@@ -723,26 +743,36 @@ export class UIManager {
         }
       }
 
-      // Pulsing FATAL BLOW READY badge
+      // Pulsing FATAL BLOW READY badge. Rewriting it every frame restarted the
+      // pulse and let the wide label spill onto the right meter in portrait.
       const fbEl = this.hudRefs[`fatal${i}`];
-      if (fbEl) {
-        fbEl.innerHTML = f.canUseFatalBlow()
-          ? `<span class="fatal-badge">FATAL BLOW READY (F)</span>`
+      const badge = f.canUseFatalBlow() ? 'ready' : '';
+      if (fbEl && this.badgeSig[i] !== badge) {
+        this.badgeSig[i] = badge;
+        fbEl.innerHTML = badge
+          ? `<span class="fatal-badge"><span class="fb-long">FATAL BLOW READY</span><span class="fb-short">FB</span></span>`
           : '';
       }
 
-      // Combo counter + callouts
+      // Combo counter + callouts. Only touch the DOM when the text changes so the pop plays once per hit.
       const cEl = this.hudRefs[`combo${i}`];
       if (cEl) {
         const hits = engine.comboCounts[i];
         const dmgPct = Math.round((engine.comboDamage[i] / 1000) * 100);
         const pCallouts = engine.callouts.filter((c) => c.playerIndex === i);
-        cEl.innerHTML = `
-          ${hits >= 2 ? `<div class="combo-hits">${hits} HITS</div><div class="combo-dmg">${dmgPct}% DAMAGE</div>` : ''}
-          ${pCallouts.map((c) => `<div class="callout-badge" style="color:${c.color};">${c.text}</div>`).join('<br/>')}
-        `;
+        const sig = `${hits}|${dmgPct}|${pCallouts.map((c) => c.text).join('/')}`;
+        if (this.comboSig[i] !== sig) {
+          this.comboSig[i] = sig;
+          cEl.innerHTML = `
+            ${hits >= 2 ? `<div class="combo-hits">${hits} HITS</div><div class="combo-dmg">${dmgPct}% DAMAGE</div>` : ''}
+            ${pCallouts.map((c) => `<div class="callout-badge" style="color:${c.color};">${c.text}</div>`).join('')}
+          `;
+        }
       }
     }
+
+    this.root.classList.toggle('phase-finish', engine.phase === 'finish_him');
+    this.root.classList.toggle('phase-fatality', engine.phase === 'fatality_cinematic' || engine.phase === 'brutality_finish');
 
     // Timer & Round Tag
     if (this.hudRefs.timer) {
@@ -761,18 +791,23 @@ export class UIManager {
       if (engine.phase === 'intro_banter') {
         const lineIdx = engine.phaseFrame < 115 ? 0 : 1;
         const line = engine.activeBanter.lines[lineIdx];
-        const speakerDef = FIGHTER_DEFS[line.speaker];
-        this.hudRefs.banter.innerHTML = `
-          <div class="banter-box interactive">
-            <div style="font-size:0.82rem;font-weight:900;color:${speakerDef.accentColor};letter-spacing:0.12em;">
-              ${speakerDef.name.toUpperCase()}
+        const key = `${lineIdx}:${line.text}`;
+        if (this.banterKey !== key) {
+          this.banterKey = key;
+          const speakerDef = FIGHTER_DEFS[line.speaker];
+          this.hudRefs.banter.innerHTML = `
+            <div class="banter-box interactive">
+              <div style="font-size:0.82rem;font-weight:900;color:${speakerDef.accentColor};letter-spacing:0.12em;">
+                ${speakerDef.name.toUpperCase()}
+              </div>
+              <div style="font-size:1.1rem;font-weight:700;margin:6px 0;">"${line.text}"</div>
+              <button class="pill-btn" id="btn-skip-banter">Skip Intro (Press Attack)</button>
             </div>
-            <div style="font-size:1.1rem;font-weight:700;margin:6px 0;">"${line.text}"</div>
-            <button class="pill-btn" id="btn-skip-banter">Skip Intro (Press Attack)</button>
-          </div>
-        `;
-        document.getElementById('btn-skip-banter')?.addEventListener('click', () => engine.skipIntro());
-      } else {
+          `;
+          document.getElementById('btn-skip-banter')?.addEventListener('click', () => engine.skipIntro());
+        }
+      } else if (this.banterKey !== '') {
+        this.banterKey = '';
         this.hudRefs.banter.innerHTML = '';
       }
     }
@@ -812,16 +847,21 @@ export class UIManager {
           : dist < w.def.fatality.minDist
           ? 'STEP BACK FOR FATALITY RANGE'
           : 'STEP CLOSER FOR FATALITY RANGE';
-        this.hudRefs.fatGuide.innerHTML = `
-          <div class="banter-box" style="bottom:80px;border-color:${ok ? '#00ff7f' : '#ff2a55'};">
-            <div style="font-weight:900;color:${ok ? '#00ff7f' : '#fbbf24'};">${hint}</div>
-            <div style="font-size:0.86rem;margin-top:4px;">
-              🍆 <strong>${w.def.fatality.name}</strong>: <code>${w.def.fatality.inputDisplay}</code>
-              ${engine.config.easyFatality ? ' or press <code>F</code> / <code>Block+2</code>' : ''}
+        const guideKey = `${hint}|${dist}|${w.def.fatality.name}`;
+        if (this.fatGuideKey !== guideKey) {
+          this.fatGuideKey = guideKey;
+          this.hudRefs.fatGuide.innerHTML = `
+            <div class="banter-box finish-guide" style="bottom:80px;border-color:${ok ? '#00ff7f' : '#ff2a55'};">
+              <div style="font-weight:900;color:${ok ? '#00ff7f' : '#fbbf24'};">${hint}</div>
+              <div style="font-size:0.86rem;margin-top:4px;">
+                🍆 <strong>${w.def.fatality.name}</strong>: <code>${w.def.fatality.inputDisplay}</code>
+                ${engine.config.easyFatality ? ' or press <code>F</code> / <code>Block+2</code>' : ''}
+              </div>
             </div>
-          </div>
-        `;
-      } else {
+          `;
+        }
+      } else if (this.fatGuideKey !== '') {
+        this.fatGuideKey = '';
         this.hudRefs.fatGuide.innerHTML = '';
       }
     }

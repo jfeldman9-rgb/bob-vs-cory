@@ -1,8 +1,17 @@
-import { Assets, ColorMatrixFilter, Container, Graphics, Sprite, Texture } from 'pixi.js';
+import { ColorMatrixFilter, Container, Graphics, Sprite, Texture } from 'pixi.js';
 import { Fighter } from '../engine/Fighter';
 import { GROUND_Y } from '../engine/constants';
 import { FighterId, PoseName } from '../types/game';
 import { FRAME_SETS, STAND_WORLD_H, frameUrl, pickFrame } from './FrameSets';
+import { stripFlyingTie } from './tieFix';
+
+/** Phone GPUs choke on a full set of 2048px RGBA frames. Desktop keeps them sharp. */
+function maxTextureEdge(): number {
+  if (typeof window === 'undefined') return 4096;
+  const narrow = window.innerWidth < 900;
+  const coarse = window.matchMedia?.('(pointer: coarse)').matches ?? false;
+  return narrow || coarse ? 1024 : 4096;
+}
 
 const SPRITE_PATHS: Record<FighterId, Record<PoseName, string>> = {
   bob: {
@@ -36,6 +45,8 @@ export class FighterRenderer {
 
   private shadowGfx = new Graphics();
   private afterimageLayer = new Container();
+  private ghosts: Sprite[] = [];
+  private ghostUsed = 0;
   private spritePair: [Sprite, Sprite] = [new Sprite(), new Sprite()];
   private auraGfx = new Graphics();
   private debugGfx = new Graphics();
@@ -43,7 +54,7 @@ export class FighterRenderer {
     new ColorMatrixFilter(),
     new ColorMatrixFilter(),
   ];
-  private loaded = false;
+  private preloadPromise: Promise<void> | null = null;
 
   constructor() {
     this.container.addChild(this.shadowGfx);
@@ -56,39 +67,47 @@ export class FighterRenderer {
     this.container.addChild(this.debugGfx);
   }
 
-  public async preloadAll(): Promise<void> {
-    if (this.loaded) return;
-    const jobs: Promise<void>[] = [];
+  public preloadAll(): Promise<void> {
+    if (!this.preloadPromise) this.preloadPromise = this.loadAll();
+    return this.preloadPromise;
+  }
+
+  private async loadAll(): Promise<void> {
+    const maxEdge = maxTextureEdge();
+    const jobs: Array<{ run: () => Promise<void> }> = [];
     (['bob', 'cory'] as FighterId[]).forEach((fid) => {
       (Object.keys(SPRITE_PATHS[fid]) as PoseName[]).forEach((pose) => {
         const path = SPRITE_PATHS[fid][pose];
-        jobs.push(
-          Assets.load<Texture>(path)
-            .then((tex) => {
-              this.textures[fid][pose] = tex;
-            })
-            .catch(() => {
-              // Fallback handled gracefully at render time
-            })
-        );
+        jobs.push({
+          run: async () => {
+            const tex = await loadSprite(path, maxEdge, false);
+            if (tex) this.textures[fid][pose] = tex;
+          },
+        });
       });
     });
     (Object.keys(FRAME_SETS) as FighterId[]).forEach((fid) => {
       const set = FRAME_SETS[fid]!;
       for (const [name, meta] of Object.entries(set)) {
-        jobs.push(
-          Assets.load<Texture>(frameUrl(fid, meta))
-            .then((tex) => {
-              this.frameTextures[fid][name] = tex;
-            })
-            .catch(() => {
-              // Missing v2 frame -> v1 pose fallback at render time
-            })
-        );
+        jobs.push({
+          run: async () => {
+            // Bob's painted frames carry the flying-tie coil. Cory has no v2 frames yet.
+            const tex = await loadSprite(frameUrl(fid, meta), maxEdge, fid === 'bob');
+            if (tex) this.frameTextures[fid][name] = tex;
+          },
+        });
       }
     });
-    await Promise.all(jobs);
-    this.loaded = true;
+    // A handful at a time: decoding every 2048px PNG at once spikes memory on Safari.
+    const limit = maxEdge <= 1024 ? 3 : 6;
+    let cursor = 0;
+    const worker = async () => {
+      while (cursor < jobs.length) {
+        const job = jobs[cursor++];
+        await job.run();
+      }
+    };
+    await Promise.all(Array.from({ length: Math.min(limit, jobs.length) }, () => worker()));
   }
 
   public applyPalette(playerIndex: 0 | 1, fighter: Fighter): void {
@@ -105,7 +124,7 @@ export class FighterRenderer {
     this.shadowGfx.clear();
     this.auraGfx.clear();
     this.debugGfx.clear();
-    this.afterimageLayer.removeChildren();
+    this.ghostUsed = 0;
 
     for (let i = 0; i < 2; i++) {
       const f = fighters[i];
@@ -125,24 +144,29 @@ export class FighterRenderer {
         sp.anchor.set(0.5, 1.0);
       }
 
-      // Ground contact shadow (shrinks when airborne)
+      // Soft contact shadow. Stretches a little with horizontal speed, lifts off when airborne.
       const airHeight = Math.max(0, GROUND_Y - f.y);
-      const shadowScale = Math.max(0.35, 1 - airHeight / 340);
-      this.shadowGfx.ellipse(f.x, GROUND_Y + 4, 62 * shadowScale, 15 * shadowScale);
-      this.shadowGfx.fill({ color: 0x000000, alpha: 0.52 * shadowScale });
+      const shadowScale = Math.max(0.28, 1 - airHeight / 340);
+      const stretch = 1 + Math.min(0.55, Math.abs(f.vx) * 0.035);
+      const sway = f.vx * 1.4;
+      this.shadowGfx.ellipse(f.x + sway, GROUND_Y + 6, 96 * shadowScale * stretch, 22 * shadowScale);
+      this.shadowGfx.fill({ color: 0x02060a, alpha: 0.38 * shadowScale });
+      this.shadowGfx.ellipse(f.x + sway * 0.5, GROUND_Y + 2, 58 * shadowScale * stretch, 12 * shadowScale);
+      this.shadowGfx.fill({ color: 0x000000, alpha: 0.55 * shadowScale });
 
-      // Render afterimages (dashes / runway strut)
+      // Render afterimages (dashes / runway strut) from a small sprite pool.
       for (const ai of f.afterimages) {
         const aiTex = this.textures[f.id][ai.pose] ?? this.textures[f.id].idle;
         if (!aiTex) continue;
-        const ghost = new Sprite(aiTex);
+        const ghost = this.takeGhost();
+        ghost.texture = aiTex;
         ghost.anchor.set(0.5, 1.0);
         ghost.x = ai.x;
         ghost.y = ai.y;
         ghost.scale.set(ai.facing * 0.5, 0.5);
         ghost.alpha = ai.alpha;
         ghost.tint = ai.tint;
-        this.afterimageLayer.addChild(ghost);
+        ghost.rotation = 0;
       }
 
       // Base sprite height ~270px in world coordinates (540px * 0.5)
@@ -174,9 +198,18 @@ export class FighterRenderer {
         const lunge = Math.sin(Math.min(1, f.moveFrame / 8) * Math.PI) * 14;
         offsetX = f.facing * lunge;
         baseScaleX *= 1.05;
-      } else if (f.state === 'hitstun' || f.state === 'launch') {
-        rot = -f.facing * (f.state === 'launch' ? 0.34 : 0.14);
-        offsetX = -f.facing * 8;
+      } else if (f.state === 'hitstun' || f.state === 'launch' || f.state === 'thrown') {
+        // Painted reactions already lean. Extra rotation is only for the toss arc
+        // and for the v1 fallback sprites, so we don't spin the tie off the body.
+        if (f.state === 'thrown') {
+          rot = -f.facing * Math.min(1.15, 0.35 + Math.abs(f.vx) * 0.03);
+          offsetY = -18;
+        } else if (!frameMeta) {
+          rot = -f.facing * (f.state === 'launch' ? 0.34 : 0.14);
+          offsetX = -f.facing * 8;
+        } else if (f.state === 'launch') {
+          rot = -f.facing * 0.18;
+        }
       } else if (f.state === 'knockdown' || f.state === 'defeat') {
         rot = -f.facing * 1.38;
         offsetY = -28;
@@ -226,7 +259,6 @@ export class FighterRenderer {
         sp.tint = 0xffffff;
       }
 
-      // Hitbox / Hurtbox / Pushbox debug overlay
       if (showHitboxes) {
         const pb = f.getPushbox();
         this.debugGfx.rect(pb.x, pb.y, pb.w, pb.h);
@@ -245,5 +277,59 @@ export class FighterRenderer {
         }
       }
     }
+
+    for (let g = this.ghostUsed; g < this.ghosts.length; g++) this.ghosts[g].visible = false;
+  }
+
+  private takeGhost(): Sprite {
+    let ghost = this.ghosts[this.ghostUsed];
+    if (!ghost) {
+      ghost = new Sprite();
+      ghost.anchor.set(0.5, 1);
+      this.ghosts.push(ghost);
+      this.afterimageLayer.addChild(ghost);
+    }
+    ghost.visible = true;
+    this.ghostUsed++;
+    return ghost;
+  }
+}
+
+async function loadSprite(url: string, maxEdge: number, fixTie: boolean): Promise<Texture | null> {
+  try {
+    const img = new Image();
+    img.decoding = 'async';
+    img.src = url;
+    await img.decode();
+    const sw = img.naturalWidth || img.width;
+    const sh = img.naturalHeight || img.height;
+    if (!sw || !sh) return null;
+
+    const full = document.createElement('canvas');
+    full.width = sw;
+    full.height = sh;
+    const ctx = full.getContext('2d', { willReadFrequently: fixTie });
+    if (!ctx) return Texture.from(img);
+    ctx.drawImage(img, 0, 0);
+    if (fixTie) {
+      const image = ctx.getImageData(0, 0, sw, sh);
+      if (stripFlyingTie(image.data, sw, sh) > 0) ctx.putImageData(image, 0, 0);
+    }
+
+    const longest = Math.max(sw, sh);
+    if (longest <= maxEdge) return Texture.from(full);
+
+    const scale = maxEdge / longest;
+    const small = document.createElement('canvas');
+    small.width = Math.max(1, Math.round(sw * scale));
+    small.height = Math.max(1, Math.round(sh * scale));
+    const sctx = small.getContext('2d');
+    if (!sctx) return Texture.from(full);
+    sctx.imageSmoothingEnabled = true;
+    sctx.imageSmoothingQuality = 'high';
+    sctx.drawImage(full, 0, 0, small.width, small.height);
+    return Texture.from(small);
+  } catch {
+    return null;
   }
 }

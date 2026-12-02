@@ -104,7 +104,7 @@ export class InputBuffer {
    */
   public hasMotion(
     motion: 'qcf' | 'qcb' | 'bf' | 'dash_fwd' | 'dash_back',
-    windowFrames: number = 14
+    windowFrames: number = 16
   ): boolean {
     const start = Math.max(0, this.history.length - windowFrames);
     if (this.history.length === 0) return false;
@@ -115,24 +115,29 @@ export class InputBuffer {
     }
 
     if (motion === 'qcf') {
-      // Down (1,2,3) followed by Forward (3,6,9)
+      // Down, then forward. A down-forward (3) completes the quarter circle
+      // once a purer down was seen, so a touch stick that never quite reaches
+      // pure forward (the usual phone quarter-circle) still comes out.
       let sawDown = false;
       for (const d of dirs) {
-        if (d === 2 || d === 1 || d === 3) sawDown = true;
-        if (sawDown && (d === 6 || d === 3 || d === 9)) {
-          // Ensure actual forward 6 or diagonal 3 after pure 2
-          if (d === 6 || d === 9) return true;
-        }
+        if (d === 1 || d === 2) sawDown = true;
+        else if (d === 3) {
+          if (sawDown) return true;
+          sawDown = true;
+        } else if (sawDown && (d === 6 || d === 9)) return true;
       }
       return false;
     }
 
     if (motion === 'qcb') {
-      // Down (1,2,3) followed by Back (4,7)
+      // Mirror of QCF: down, then back. Down-back (1) completes after a purer down.
       let sawDown = false;
       for (const d of dirs) {
-        if (d === 2 || d === 1 || d === 3) sawDown = true;
-        if (sawDown && (d === 4 || d === 7)) return true;
+        if (d === 2 || d === 3) sawDown = true;
+        else if (d === 1) {
+          if (sawDown) return true;
+          sawDown = true;
+        } else if (sawDown && (d === 4 || d === 7)) return true;
       }
       return false;
     }

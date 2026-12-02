@@ -14,6 +14,7 @@ import {
   FLAWLESS_BLOCK_WINDOW,
   GRAVITY,
   GROUND_Y,
+  INPUT_BUFFER_FRAMES,
   MAX_FALL_SPEED,
   MAX_SUPER_METER,
   STAGE_LEFT,
@@ -21,6 +22,7 @@ import {
   UP_BLOCK_WINDOW,
   getJuggleGravityMultiplier,
 } from './constants';
+import { alignStrikeHitbox, decayKnockback, drainTrail } from './feel';
 import { getHurtbox, getPushbox, getWorldHitbox } from './HitboxSystem';
 import { InputBuffer } from './InputBuffer';
 
@@ -193,7 +195,12 @@ export class Fighter {
     const hb = m.hitbox;
     if (!hb) return null;
     if (this.moveFrame >= m.startup && this.moveFrame < m.startup + m.active) {
-      return getWorldHitbox(this.x, this.y, this.facing, hb);
+      const aligned = alignStrikeHitbox(hb, {
+        height: m.height,
+        crouching: m.pose === 'crouch',
+        airborne: !this.isGrounded() || Boolean(m.airOnly),
+      });
+      return getWorldHitbox(this.x, this.y, this.facing, aligned);
     }
     return null;
   }
@@ -322,12 +329,8 @@ export class Fighter {
   }
 
   public updatePhysicsAndTimers(frame: number, input: InputState, opponentX: number, allowControl: boolean): void {
-    // Trail health smoothly catches up
-    if (this.trailHealth > this.health) {
-      this.trailHealth = Math.max(this.health, this.trailHealth - 3.2);
-    } else {
-      this.trailHealth = this.health;
-    }
+    // Red trail drains behind the health bar (fast at first, then eases).
+    this.trailHealth = drainTrail(this.trailHealth, this.health);
 
     // Update battle damage ratio
     this.battleDamage = Math.max(0, Math.min(1, 1 - this.health / this.maxHealth));
@@ -384,7 +387,7 @@ export class Fighter {
       case 'flawless_block':
       case 'up_block':
         this.stunFrames--;
-        this.vx *= 0.84;
+        this.vx = decayKnockback(this.vx, false);
         if (this.stunFrames <= 0 && this.restrainedFrames <= 0) {
           this.state = this.isGrounded() ? 'idle' : 'jump';
           this.stateFrame = 0;
@@ -394,6 +397,7 @@ export class Fighter {
         break;
 
       case 'launch':
+        this.vx = decayKnockback(this.vx, true);
         this.vy += GRAVITY * getJuggleGravityMultiplier(this.juggleHitsTaken);
         this.vy = Math.min(this.vy, MAX_FALL_SPEED);
         if (this.y + this.vy >= GROUND_Y && this.vy > 0) {
@@ -477,12 +481,28 @@ export class Fighter {
         this.tickActiveMove(buffered, allowControl);
         break;
 
+      case 'thrown':
+        // A readable toss: long shallow arc, then a hard knockdown.
+        this.vx = decayKnockback(this.vx, true);
+        this.vy += GRAVITY * 0.92;
+        this.vy = Math.min(this.vy, MAX_FALL_SPEED);
+        if (this.y + this.vy >= GROUND_Y && this.vy > 0) {
+          this.y = GROUND_Y;
+          this.vy = 0;
+          this.vx *= 0.4;
+          this.state = 'knockdown';
+          this.stateFrame = 0;
+          this.knockdownFrames = 32;
+          this.comboHitsTaken = 0;
+          this.juggleHitsTaken = 0;
+        }
+        break;
+
       case 'dizzy':
       case 'victory':
       case 'defeat':
       case 'fatality_perform':
       case 'fatality_victim':
-      case 'thrown':
         this.vx *= 0.82;
         if (!this.isGrounded()) {
           this.vy += GRAVITY;
@@ -503,7 +523,7 @@ export class Fighter {
     }
 
     // Apply velocity & gravity
-    if (!this.isGrounded() && this.state !== 'launch') {
+    if (!this.isGrounded() && this.state !== 'launch' && this.state !== 'thrown') {
       this.vy += GRAVITY;
       this.vy = Math.min(this.vy, MAX_FALL_SPEED);
     }
@@ -579,7 +599,7 @@ export class Fighter {
     // Dial-a-combo queuing during active/hit window
     if (allowControl && move.followUps) {
       const checkBtn = (key: '1' | '2' | '3' | '4', pressedKey: 'p1' | 'p2' | 'k1' | 'k2') => {
-        if (move.followUps?.[key] && this.inputBuffer.wasPressed(pressedKey, 6)) {
+        if (move.followUps?.[key] && this.inputBuffer.wasPressed(pressedKey, INPUT_BUFFER_FRAMES)) {
           this.queuedFollowUp = move.followUps[key];
         }
       };

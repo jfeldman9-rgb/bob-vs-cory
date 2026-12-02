@@ -1,5 +1,14 @@
 import { StageId } from '../types/game';
 
+export interface StageGrade {
+  /** Multiply amounts. 1 leaves the channel alone. */
+  saturate: number;
+  contrast: number;
+  brightness: number;
+  /** RGB multiply tint, subtle. 0xffffff is neutral. */
+  tint: number;
+}
+
 export interface StageDefinition {
   id: StageId;
   name: string;
@@ -11,6 +20,7 @@ export interface StageDefinition {
   floorGlowColor: number;
   accentHex: string;
   weather: 'matrix_rain' | 'disco_glitter' | 'embers' | 'desert_neon';
+  grade: StageGrade;
 }
 
 export const STAGES: StageDefinition[] = [
@@ -25,6 +35,7 @@ export const STAGES: StageDefinition[] = [
     floorGlowColor: 0x00ff7f,
     accentHex: '#00ff7f',
     weather: 'matrix_rain',
+    grade: { saturate: 1.1, contrast: 1.06, brightness: 1.02, tint: 0xe8fff4 },
   },
   {
     id: 'disco-penthouse',
@@ -37,6 +48,7 @@ export const STAGES: StageDefinition[] = [
     floorGlowColor: 0xff2ec4,
     accentHex: '#ff2ec4',
     weather: 'disco_glitter',
+    grade: { saturate: 1.16, contrast: 1.05, brightness: 1.04, tint: 0xffe6f7 },
   },
   {
     id: 'eggplant-colosseum',
@@ -49,6 +61,7 @@ export const STAGES: StageDefinition[] = [
     floorGlowColor: 0xffb703,
     accentHex: '#ffb703',
     weather: 'embers',
+    grade: { saturate: 1.04, contrast: 1.08, brightness: 1.0, tint: 0xfff2e0 },
   },
   {
     id: 'scottsdale-lounge',
@@ -61,6 +74,7 @@ export const STAGES: StageDefinition[] = [
     floorGlowColor: 0x00e5ff,
     accentHex: '#00e5ff',
     weather: 'desert_neon',
+    grade: { saturate: 1.08, contrast: 1.04, brightness: 1.03, tint: 0xe8eeff },
   },
 ];
 
