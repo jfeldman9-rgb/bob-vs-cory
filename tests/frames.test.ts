@@ -55,6 +55,7 @@ describe('v2 frame sets', () => {
     expect(hit('mid')).toBe('hit_body');
     expect(hit('low', true)).toBe('hit_crouch');
     expect(pickFrame({ id: 'bob', state: 'launch', vy: -5 }, 0)).toBe('launch');
+    expect(pickFrame({ id: 'bob', state: 'thrown', vy: -8 }, 0)).toBe('launch');
   });
   it('every attack-frame mapping points at real moves', async () => {
     const { ATTACK_FRAMES } = await import('../src/render/FrameSets');

@@ -13,8 +13,15 @@
 import { emptyInput } from '../engine/InputBuffer';
 import { InputState } from '../types/game';
 
-/** RWB dead zone: axis must exceed this (in unit-circle space) to register. */
+/** RWB dead zone: axis must exceed this (in unit-circle space) to walk or crouch. */
 export const STICK_DEADZONE = 0.23;
+
+/**
+ * Jump is stricter than the walk dead zone. A loose upward flick while holding
+ * forward used to leave the ground; the stick has to be pushed most of the way
+ * up before it counts as a jump.
+ */
+export const STICK_JUMP_THRESHOLD = 0.48;
 
 /** Knob travel as a fraction of the base radius (RWB uses 0.55). */
 export const STICK_KNOB_TRAVEL = 0.55;
@@ -56,12 +63,13 @@ export function axisFromPointer(
 
 export function axisToDirections(
   axis: StickAxis,
-  deadzone: number = STICK_DEADZONE
+  deadzone: number = STICK_DEADZONE,
+  jumpThreshold: number = STICK_JUMP_THRESHOLD
 ): StickDirections {
   return {
     left: axis.x < -deadzone,
     right: axis.x > deadzone,
-    up: axis.y < -deadzone,
+    up: axis.y < -jumpThreshold,
     down: axis.y > deadzone,
   };
 }

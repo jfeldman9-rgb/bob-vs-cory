@@ -1,4 +1,4 @@
-import { Assets, Container, Graphics, Sprite, Texture } from 'pixi.js';
+import { Assets, ColorMatrixFilter, Container, Graphics, Sprite, Texture } from 'pixi.js';
 import { StageDefinition } from '../data/stages';
 import { GROUND_Y, STAGE_LEFT, STAGE_RIGHT } from '../engine/constants';
 
@@ -25,6 +25,8 @@ export class StageRenderer {
   private bgSprite: Sprite | null = null;
   private particles: WeatherParticle[] = [];
   private tick = 0;
+  private loadToken = 0;
+  private gradeFilter = new ColorMatrixFilter();
 
   constructor() {
     this.container.addChild(this.bgLayer);
@@ -36,11 +38,13 @@ export class StageRenderer {
   }
 
   public async loadStage(stage: StageDefinition): Promise<void> {
+    const token = ++this.loadToken;
     this.currentStage = stage;
     this.bgLayer.removeChildren();
     this.midLayer.removeChildren();
     this.floorLayer.removeChildren();
     this.bgSprite = null;
+    this.applyGrade(stage);
 
     const stageSpan = STAGE_RIGHT - STAGE_LEFT + 600;
     const startX = STAGE_LEFT - 300;
@@ -49,6 +53,7 @@ export class StageRenderer {
     if (stage.imagePath) {
       try {
         const tex = await Assets.load<Texture>(stage.imagePath);
+        if (token !== this.loadToken) return;
         const sp = new Sprite(tex);
         sp.x = startX;
         sp.y = -110;
@@ -62,6 +67,8 @@ export class StageRenderer {
     } else {
       this.drawProceduralBackdrop(stage, startX, stageSpan);
     }
+    if (token !== this.loadToken) return;
+    this.addPhoneGradeWash(stage, startX, stageSpan);
 
     // 2. Ground plane & stage boundary markers (subtle perspective floor polish)
     const floor = new Graphics();
@@ -80,9 +87,20 @@ export class StageRenderer {
     }
     this.floorLayer.addChild(floor);
 
+    // Key light from above and a colored bounce off the floor. One draw, no per-frame cost.
+    const light = new Graphics();
+    light.rect(startX, -110, stageSpan, 220);
+    light.fill({ color: 0x02010a, alpha: 0.2 });
+    light.rect(startX, GROUND_Y - 70, stageSpan, 120);
+    light.fill({ color: stage.floorGlowColor, alpha: 0.16 });
+    this.midLayer.addChild(light);
+
     // 3. Seed weather particles
     this.particles = [];
-    const count = stage.weather === 'matrix_rain' ? 95 : 70;
+    const phone =
+      typeof window !== 'undefined' &&
+      (window.innerWidth < 900 || (window.matchMedia?.('(pointer: coarse)').matches ?? false));
+    const count = stage.weather === 'matrix_rain' ? (phone ? 55 : 95) : phone ? 40 : 70;
     for (let i = 0; i < count; i++) {
       this.particles.push(this.createParticle(stage, startX, stageSpan, true));
     }
@@ -227,9 +245,12 @@ export class StageRenderer {
     this.tick++;
     if (!this.currentStage) return;
 
-    // Subtle parallax shift on background layer
-    const parallaxOffset = (cameraX - 1000) * 0.16;
-    this.bgLayer.x = parallaxOffset;
+    // Far plate lags the camera; weather sits between the plate and the floor.
+    const shift = cameraX - 1000;
+    this.bgLayer.x = shift * 0.34;
+    this.midLayer.x = shift * 0.18;
+    this.weatherGfx.x = shift * 0.1;
+    this.dynamicPropsGfx.x = shift * 0.14;
 
     // Stage-specific animated props!
     this.dynamicPropsGfx.clear();
@@ -319,5 +340,39 @@ export class StageRenderer {
       this.dimOverlay.rect(STAGE_LEFT - 400, -150, STAGE_RIGHT - STAGE_LEFT + 800, 1000);
       this.dimOverlay.fill({ color: 0x05020a, alpha: dimAmount });
     }
+  }
+
+  private applyGrade(stage: StageDefinition): void {
+    const g = stage.grade;
+    const phone =
+      typeof window !== 'undefined' &&
+      (window.innerWidth < 900 || (window.matchMedia?.('(pointer: coarse)').matches ?? false));
+    // One color-matrix on the far plate. Phones skip it: a filter render-target
+    // the size of the plate is the expensive part, and the wash below still grades them.
+    if (phone) {
+      this.bgLayer.filters = [];
+      return;
+    }
+    this.gradeFilter.reset();
+    // Stored grades use 1 as identity. Pixi treats saturate(0) and contrast(0) as identity,
+    // and brightness as a straight multiplier.
+    this.gradeFilter.saturate(((g.saturate - 1) * 3) / 2, false);
+    this.gradeFilter.contrast(g.contrast - 1, true);
+    this.gradeFilter.brightness(g.brightness, true);
+    if (g.tint !== 0xffffff) this.gradeFilter.tint(g.tint, true);
+    this.bgLayer.filters = [this.gradeFilter];
+  }
+
+  /** Flat multiply wash for phones, which skip the color-matrix filter. */
+  private addPhoneGradeWash(stage: StageDefinition, startX: number, span: number): void {
+    const phone =
+      typeof window !== 'undefined' &&
+      (window.innerWidth < 900 || (window.matchMedia?.('(pointer: coarse)').matches ?? false));
+    if (!phone) return;
+    const wash = new Graphics();
+    wash.rect(startX, -110, span, 980);
+    wash.blendMode = 'multiply';
+    wash.fill({ color: stage.grade.tint, alpha: 0.92 });
+    this.bgLayer.addChild(wash);
   }
 }

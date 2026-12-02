@@ -48,11 +48,29 @@ html, body {
   display: block;
 }
 
+/* Screen-space vignette. A DOM layer, so it costs nothing on the WebGL budget. */
+#canvas-container::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  background: radial-gradient(ellipse at center, transparent 46%, rgba(0, 0, 0, 0.55) 100%);
+}
+
 #ui-root {
   position: absolute;
   inset: 0;
   pointer-events: none;
   z-index: 10;
+}
+
+#ui-root.screen-enter {
+  animation: screenIn 0.32s ease;
+}
+
+@keyframes screenIn {
+  from { opacity: 0; }
+  to { opacity: 1; }
 }
 
 .interactive {
@@ -418,8 +436,8 @@ html, body {
   position: absolute;
   top: 0;
   bottom: 0;
-  background: linear-gradient(90deg, #991b1b, #ef4444);
-  transition: width 0.08s linear;
+  background: linear-gradient(90deg, #7f1d1d, #ef4444);
+  transition: width 0.22s linear;
 }
 
 .health-fill {
@@ -427,6 +445,7 @@ html, body {
   top: 0;
   bottom: 0;
   background: linear-gradient(90deg, #16a34a, #22c55e, #86efac);
+  transition: width 0.06s linear;
 }
 
 .hud-fighter.p1 .health-trail,
@@ -491,6 +510,17 @@ html, body {
   font-weight: 900;
   color: var(--gold);
   line-height: 1;
+  animation: comboPop 0.18s cubic-bezier(0.15, 1.4, 0.4, 1);
+  transform-origin: left center;
+}
+
+.combo-box.p2 .combo-hits {
+  transform-origin: right center;
+}
+
+@keyframes comboPop {
+  0% { transform: scale(1.55); filter: brightness(1.8); }
+  100% { transform: scale(1); filter: brightness(1); }
 }
 
 .combo-dmg {
@@ -530,16 +560,51 @@ html, body {
   text-transform: uppercase;
   color: #ffffff;
   text-shadow: 0 6px 28px rgba(0, 0, 0, 0.95), 0 0 24px rgba(255, 215, 0, 0.55);
+  animation: roundSlam 0.38s cubic-bezier(0.15, 1.35, 0.35, 1);
+}
+
+@keyframes roundSlam {
+  0% { transform: scale(1.7); opacity: 0; filter: blur(6px); }
+  100% { transform: scale(1); opacity: 1; filter: blur(0); }
 }
 
 .announcer-main.fatality {
   color: #d946ef;
+  font-size: clamp(2.8rem, 8vw, 6.2rem);
   text-shadow: 0 6px 32px #000, 0 0 34px rgba(217, 70, 239, 0.9);
+  animation: roundSlam 0.48s cubic-bezier(0.12, 1.5, 0.3, 1);
 }
 
 .announcer-main.finish {
   color: #ff2a55;
+  font-size: clamp(2.8rem, 8vw, 6rem);
+  letter-spacing: 0.16em;
   text-shadow: 0 6px 32px #000, 0 0 34px rgba(255, 42, 85, 0.9);
+  animation: roundSlam 0.4s cubic-bezier(0.15, 1.4, 0.3, 1), finishPulse 0.85s ease-in-out 0.4s infinite;
+}
+
+@keyframes finishPulse {
+  0%, 100% { transform: scale(1); filter: brightness(1); }
+  50% { transform: scale(1.06); filter: brightness(1.35); }
+}
+
+#ui-root.phase-finish::before,
+#ui-root.phase-fatality::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  background: radial-gradient(ellipse at center, transparent 35%, rgba(90, 0, 20, 0.55) 100%);
+  animation: finishVignette 0.9s ease-in-out infinite;
+}
+
+#ui-root.phase-fatality::before {
+  background: radial-gradient(ellipse at center, transparent 30%, rgba(70, 0, 80, 0.6) 100%);
+}
+
+@keyframes finishVignette {
+  0%, 100% { opacity: 0.75; }
+  50% { opacity: 1; }
 }
 
 .announcer-sub {
@@ -563,8 +628,10 @@ html, body {
 }
 
 .meter-wrap {
+  position: relative;
   width: 34%;
   max-width: 360px;
+  min-width: 0;
   display: flex;
   flex-direction: column;
   gap: 5px;
@@ -574,8 +641,24 @@ html, body {
   align-items: flex-end;
 }
 
+/* Zero-height slot so the badge floats above its own meter and cannot cover the bars. */
+#fatal-badge-0,
+#fatal-badge-1 {
+  position: relative;
+  height: 0;
+  width: 100%;
+  overflow: visible;
+}
+
 .fatal-badge {
+  position: absolute;
+  left: 0;
+  bottom: 6px;
   display: inline-block;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
   padding: 3px 10px;
   border-radius: 4px;
   background: linear-gradient(90deg, #dc2626, #ff2a55);
@@ -584,7 +667,15 @@ html, body {
   font-weight: 900;
   letter-spacing: 0.12em;
   animation: pulseFatal 0.8s ease-in-out infinite;
+  pointer-events: none;
 }
+
+.meter-wrap.p2 .fatal-badge {
+  left: auto;
+  right: 0;
+}
+
+.fb-short { display: none; }
 
 @keyframes pulseFatal {
   0%, 100% { transform: scale(1); box-shadow: 0 0 8px #ff2a55; }
@@ -875,6 +966,15 @@ body.has-touch-controls .hud-bottom .interactive {
   .round-pips { gap: 3px; }
   .round-pip { width: 10px; height: 10px; }
   .health-bar-shell { height: 14px; }
+  .fb-long { display: none; }
+  .fb-short { display: inline; }
+  .fatal-badge {
+    font-size: 0.62rem;
+    letter-spacing: 0.08em;
+    padding: 2px 6px;
+    bottom: 4px;
+  }
+  .combo-hits { font-size: 1.35rem; }
   .hud-timer { padding: 4px 2px; }
   .timer-val { font-size: 1.3rem; }
   .round-tag { font-size: 0.5rem; letter-spacing: 0.06em; }

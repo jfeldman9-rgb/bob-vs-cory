@@ -1,5 +1,6 @@
 import { CombatEngine } from '../engine/CombatEngine';
 import { GROUND_Y, STAGE_LEFT, STAGE_RIGHT, VIEW_HEIGHT, VIEW_WIDTH } from '../engine/constants';
+import { sampleShake } from '../engine/feel';
 
 export class CameraRig {
   public x: number = 1000;
@@ -49,10 +50,12 @@ export class CameraRig {
       this.x = (STAGE_LEFT + STAGE_RIGHT) / 2;
     }
 
-    // Screen-shake
+    // Directional shake. engine.frame still advances during hit-stop, so the
+    // impact vibrates while the fighters are frozen.
     if (allowShake && engine.shakeIntensity > 0.2) {
-      this.shakeX = (Math.random() * 2 - 1) * engine.shakeIntensity;
-      this.shakeY = (Math.random() * 2 - 1) * engine.shakeIntensity * 0.7;
+      const s = sampleShake(engine.shakeIntensity, engine.frame);
+      this.shakeX = s.x;
+      this.shakeY = s.y;
     } else {
       this.shakeX = 0;
       this.shakeY = 0;
